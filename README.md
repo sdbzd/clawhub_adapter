@@ -1,57 +1,129 @@
-﻿# ClawHub Adapter (Stage 1)
+# ClawHub Adapter
 
-Sync ClawHub skills into ZeroClaw skills format without modifying the ZeroClaw repo.
+Sync ClawHub skills into ZeroClaw, with optional HTTP adapter mode.
 
-## Usage
+## Build
 
 ```bash
-cargo run -- --clawhub-dir "C:\\Users\\<you>\\.clawhub\\skills" --zeroclaw-skills-dir "C:\\Users\\<you>\\.zeroclaw\\workspace\\skills"
+cargo build --release
+# output: target/release/clawhub_adapter.exe
+```
+
+## CLI Mode (Sync)
+
+Default mode — syncs ClawHub skills to ZeroClaw skills directory:
+
+```bash
+# default paths
+cargo run --release
+
+# custom paths
+cargo run --release -- --clawhub-dir ~/.clawhub/skills --zeroclaw-skills-dir ~/.zeroclaw/workspace/skills
 ```
 
 Options:
 
-- `--force`: overwrite existing skills
-- `--dry-run`: print actions without writing
-- `--verbose`: print resolved paths
+- `--clawhub-dir` — ClawHub skills source (default: `~/.clawhub/skills`)
+- `--zeroclaw-skills-dir` — ZeroClaw skills target (default: `~/.zeroclaw/workspace/skills`)
+- `--force` — overwrite existing skills
+- `--dry-run` — print actions without writing
+- `--verbose` — print resolved paths
+
+## HTTP Server Mode
+
+Run as a REST adapter for dynamic tool discovery and execution:
+
+```bash
+cargo run --release -- --serve 127.0.0.1:8765
+```
+
+Endpoints:
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/` | Service info |
+| GET | `/tools` | List all available tools |
+| POST | `/execute` | Execute a tool |
+| GET | `/skills` | List ClawHub skills |
+| GET | `/doctor` | Health check |
+
+### POST /execute
+
+Request:
+
+```json
+{
+  "tool": "skill_name.tool_name",
+  "args": { "arg1": "value1" },
+  "context": {
+    "request_id": "optional-uuid",
+    "timeout_ms": 30000,
+    "cwd": "/tmp",
+    "env": { "KEY": "VALUE" },
+    "allow_network": true
+  }
+}
+```
+
+Response (ToolResult):
+
+```json
+{
+  "success": true,
+  "output": "...",
+  "error": null
+}
+```
+
+### GET /tools
+
+Response:
+
+```json
+[
+  {
+    "name": "web_search.search",
+    "description": "Search the internet",
+    "parameters": {
+      "type": "object",
+      "properties": { "query": { "type": "string" } },
+      "required": ["query"]
+    }
+  }
+]
+```
+
+### GET /doctor
+
+Health check with directory validation:
+
+```json
+{
+  "healthy": true,
+  "version": "0.1.0",
+  "checks": [
+    { "check": "clawhub_dir_exists", "status": "pass", "message": "..." },
+    { "check": "clawhub_skills_count", "status": "pass", "message": "3 skills found" },
+    { "check": "zeroclaw_skills_dir_exists", "status": "warn", "message": "..." },
+    { "check": "runtime", "status": "pass", "message": "clawhub_adapter v0.1.0" }
+  ]
+}
+```
 
 ## Output
 
-For each ClawHub skill:
+Each synced ClawHub skill generates:
 
-- Generates `SKILL.toml`
-- Copies `prompt.md` to `SKILL.md` (or generates a basic one)
-- Copies `tools/`, `assets/`, `scripts/` if present
-- Writes `.clawhub_source` marker
+- `SKILL.toml` — ZeroClaw skill manifest
+- `SKILL.md` — from `prompt.md` or auto-generated
+- `tools/`, `assets/`, `scripts/` — copied if present
+- `.clawhub_source` — sync tracking marker
 
-## Using ClawHub Skills From ZeroClaw Agent (Later)
+## ZeroClaw Integration
 
-After syncing, ZeroClaw will load the generated skills from
-`~/.zeroclaw/workspace/skills/<name>/`. The agent can then reference them
-as normal skills (they appear under "Active Skills" in the prompt).
+After syncing, ZeroClaw loads skills from `~/.zeroclaw/workspace/skills/<name>/`.
 
-Recommended flow:
-
-1. Run this adapter to sync ClawHub skills into ZeroClaw skills.
-2. Restart ZeroClaw so it reloads skills.
-3. In your task/prompt, ask the agent to use the skill by name, and call
-   the tool listed under that skill.
-
-Example prompt snippet:
-
-"Use the `web_search` skill and call its `search` tool to find ..."
-
-Notes:
-
-- Stage 1 maps skills into ZeroClaw Skills (prompt-level integration).
-- Stage 2 (future) can expose them as native ZeroClaw tools for direct
-  tool-calls if needed.
-
-## Manual Trigger From ZeroClaw (Shell Tool)
-
-If you want to run the sync on demand, register a ZeroClaw skill with a
-shell tool that calls the adapter executable.
-
-Example `SKILL.toml`:
+Recommended ZeroClaw SKILL.toml for this adapter:
 
 ```toml
 [skill]
@@ -61,87 +133,15 @@ version = "0.1.0"
 
 [[tools]]
 name = "sync"
-description = "Run clawhub_adapter"
+description = "Run clawhub_adapter in sync mode"
 kind = "shell"
-command = "C:\\path\\to\\clawhub_adapter.exe --clawhub-dir C:\\Users\\<you>\\.clawhub\\skills --zeroclaw-skills-dir C:\\Users\\<you>\\.zeroclaw\\workspace\\skills"
-```
-
-Recommended usage:
-
-1. Build the adapter once and keep the exe path stable.
-2. Call the `clawhub_sync.sync` tool only when you need to refresh skills.
-3. Restart ZeroClaw after sync so it reloads skills.
-
----
-
-# ClawHub 适配器（阶段 1）
-
-将 ClawHub skills 同步为 ZeroClaw skills 格式，不修改 ZeroClaw 源码。
-
-## 使用方式
-
-```bash
-cargo run -- --clawhub-dir "C:\\Users\\<你>\\.clawhub\\skills" --zeroclaw-skills-dir "C:\\Users\\<你>\\.zeroclaw\\workspace\\skills"
-```
-
-参数说明：
-
-- `--force`: 覆盖已存在的 skill
-- `--dry-run`: 只打印动作，不写文件
-- `--verbose`: 打印解析后的路径
-
-## 输出内容
-
-每个 ClawHub skill 会生成：
-
-- `SKILL.toml`
-- `SKILL.md`（由 `prompt.md` 拷贝或自动生成）
-- `tools/`、`assets/`、`scripts/`（如存在则同步）
-- `.clawhub_source` 标记文件
-
-## ZeroClaw Agent 后续使用说明
-
-同步完成后，ZeroClaw 会从以下路径加载 skills：
-
-`~/.zeroclaw/workspace/skills/<name>/`
-
-推荐流程：
-
-1. 运行本适配器同步 skills
-2. 重启 ZeroClaw 以重新加载 skills
-3. 在提示词中指定 skill 名称，并调用对应的 tool
-
-示例：
-
-"使用 `web_search` skill，并调用 `search` 工具去检索 ..."
-
-说明：
-
-- 阶段 1 是将 skills 映射为 ZeroClaw Skills（提示词层面集成）
-- 阶段 2（未来）可进一步提升为 ZeroClaw 原生 Tool 直接调用
-
-## ZeroClaw 手动触发同步（命令行工具）
-
-如果希望按需同步，可以在 ZeroClaw 中注册一个 `shell` 工具来调用
-适配器的可执行文件。
-
-示例 `SKILL.toml`：
-
-```toml
-[skill]
-name = "clawhub_sync"
-description = "同步 ClawHub skills 到 ZeroClaw"
-version = "0.1.0"
+command = "clawhub_adapter.exe --clawhub-dir .clawhub/skills --zeroclaw-skills-dir .."
 
 [[tools]]
-name = "sync"
-description = "运行 clawhub_adapter"
+name = "serve"
+description = "Run clawhub_adapter as HTTP server"
 kind = "shell"
-command = "C:\\path\\to\\clawhub_adapter.exe --clawhub-dir C:\\Users\\<你>\\.clawhub\\skills --zeroclaw-skills-dir C:\\Users\\<你>\\.zeroclaw\\workspace\\skills"
+command = "clawhub_adapter.exe --serve 127.0.0.1:8765 --clawhub-dir .clawhub/skills --zeroclaw-skills-dir .."
 ```
 
-推荐用法：
-
-1. 编译一次并固定 exe 路径。
-2. 需要刷新时再调用 `clawhub_sync.sync`。
-3. 同步完成后重启 ZeroClaw 以重新加载 skills。
+> Note: Use relative paths for the command so paths are resolved relative to the skill directory (no TOML escaping issues on Windows).
